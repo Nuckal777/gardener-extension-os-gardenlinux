@@ -150,7 +150,7 @@ CTR_MAJOR=$(ctr version | grep Version | tail -n1 | awk '{print $2}' | cut -d '.
 if [ "$CTR_MAJOR" -le 1 ]; then
     ctr images pull some:image
 else
-    ctr images pull some:image --skip-metadata
+    ctr images pull --skip-metadata some:image
 fi
 b`
 

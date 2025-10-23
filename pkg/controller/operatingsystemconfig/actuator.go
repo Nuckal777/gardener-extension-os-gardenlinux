@@ -30,9 +30,9 @@ var ctrPullRegex *regexp.Regexp = regexp.MustCompile(`(?m)^ctr images pull.*$`)
 
 const ctrPatch string = `CTR_MAJOR=$(ctr version | grep Version | tail -n1 | awk '{print $2}' | cut -d '.' -f 1)
 if [ "$CTR_MAJOR" -le 1 ]; then
-    %[1]s
+    ctr images pull %[1]s
 else
-    %[1]s --skip-metadata
+    ctr images pull --skip-metadata %[1]s
 fi`
 
 const InitScriptPath string = "/var/lib/gardener-node-agent/init.sh"
@@ -91,7 +91,9 @@ func (a *actuator) handleProvisionOSC(ctx context.Context, osc *extensionsv1alph
 				return "", fmt.Errorf("no matches for ctr images pull regex")
 			}
 			start, end := indices[0], indices[1]
-			patch := fmt.Appendf(nil, ctrPatch, content[start:end])
+			cmdLen := len("ctr images pull ")
+			args := content[start+cmdLen : end]
+			patch := fmt.Appendf(nil, ctrPatch, args)
 			replaced := slices.Concat(content[:start], patch, content[end:])
 			file.Content.Inline.Data = base64.StdEncoding.EncodeToString([]byte(replaced))
 		}
