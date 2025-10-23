@@ -6,6 +6,8 @@ package operatingsystemconfig_test
 
 import (
 	"context"
+	"encoding/base64"
+	"strings"
 
 	"github.com/gardener/gardener/extensions/pkg/controller/operatingsystemconfig"
 	extensionsv1alpha1 "github.com/gardener/gardener/pkg/apis/extensions/v1alpha1"
@@ -139,6 +141,52 @@ Content-Type: text/x-shellscript
 					Expect(inplaceUpdateStatus).To(BeNil())
 				})
 			})
+		})
+
+		When("init script", func() {
+
+			expectedInitScript := `a
+CTR_MAJOR=$(ctr version | grep Version | tail -n1 | awk '{print $2}' | cut -d '.' -f 1)
+if [ "$CTR_MAJOR" -le 1 ]; then
+    ctr images pull some:image
+else
+    ctr images pull some:image --skip-metadata
+fi
+b`
+
+			BeforeEach(func() {
+				osc.Spec.Files = []extensionsv1alpha1.File{
+					{
+						Path: InitScriptPath,
+						Content: extensionsv1alpha1.FileContent{Inline: &extensionsv1alpha1.FileContentInline{
+							Encoding: "b64",
+							Data:     base64.StdEncoding.EncodeToString([]byte("a\nctr images pull some:image\nb")),
+						}},
+					},
+				}
+			})
+
+			It("wraps 'ctr image pull' in a version check", func() {
+				userData, extensionUnits, extensionFiles, inplaceUpdateStatus, err := actuator.Reconcile(ctx, log, osc)
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(extensionUnits).To(BeEmpty())
+				Expect(extensionFiles).To(BeEmpty())
+				Expect(inplaceUpdateStatus).To(BeNil())
+
+				lines := strings.Split(string(userData), "\n")
+				idx := 0
+				for i, line := range lines {
+					if strings.Contains(line, InitScriptPath) {
+						idx = i
+					}
+				}
+				data := lines[idx+1]
+				content, err := base64.StdEncoding.DecodeString(data)
+				Expect(err).To(Succeed())
+				Expect(content).To(BeEquivalentTo(expectedInitScript))
+			})
+
 		})
 	})
 

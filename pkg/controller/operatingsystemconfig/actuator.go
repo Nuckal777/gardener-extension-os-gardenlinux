@@ -7,8 +7,11 @@ package operatingsystemconfig
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"slices"
 
 	"github.com/gardener/gardener/extensions/pkg/controller/operatingsystemconfig"
 	extensionsv1alpha1 "github.com/gardener/gardener/pkg/apis/extensions/v1alpha1"
@@ -22,6 +25,17 @@ import (
 	"github.com/gardener/gardener-extension-os-gardenlinux/pkg/gardenlinux"
 	"github.com/gardener/gardener-extension-os-gardenlinux/pkg/memoryone"
 )
+
+var ctrPullRegex *regexp.Regexp = regexp.MustCompile(`(?m)^ctr images pull.*$`)
+
+const ctrPatch string = `CTR_MAJOR=$(ctr version | grep Version | tail -n1 | awk '{print $2}' | cut -d '.' -f 1)
+if [ "$CTR_MAJOR" -le 1 ]; then
+    %[1]s
+else
+    %[1]s --skip-metadata
+fi`
+
+const InitScriptPath string = "/var/lib/gardener-node-agent/init.sh"
 
 type actuator struct {
 	client client.Client
@@ -66,6 +80,22 @@ func (a *actuator) Restore(ctx context.Context, log logr.Logger, osc *extensions
 }
 
 func (a *actuator) handleProvisionOSC(ctx context.Context, osc *extensionsv1alpha1.OperatingSystemConfig) (string, error) {
+	for _, file := range osc.Spec.Files {
+		if file.Path == InitScriptPath {
+			content, err := base64.StdEncoding.DecodeString(file.Content.Inline.Data)
+			if err != nil {
+				return "", fmt.Errorf("failed to base64 decode init.sh")
+			}
+			indices := ctrPullRegex.FindIndex(content)
+			if indices == nil {
+				return "", fmt.Errorf("no matches for ctr images pull regex")
+			}
+			start, end := indices[0], indices[1]
+			patch := fmt.Appendf(nil, ctrPatch, content[start:end])
+			replaced := slices.Concat(content[:start], patch, content[end:])
+			file.Content.Inline.Data = base64.StdEncoding.EncodeToString([]byte(replaced))
+		}
+	}
 	writeFilesToDiskScript, err := operatingsystemconfig.FilesToDiskScript(ctx, a.client, osc.Namespace, osc.Spec.Files)
 	if err != nil {
 		return "", err
